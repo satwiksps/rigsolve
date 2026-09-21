@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
+from packaging.version import Version
 
 from rigsolve.detect import (
     CudaToolkit,
@@ -97,16 +98,25 @@ def test_unknown_gpu_architecture_is_reported_as_unverified() -> None:
     assert any("GPU compute capability is unknown" in warning for warning in outcome.plan.warnings)
 
 
-def test_bundled_matrix_resolves_supported_pure_python_package() -> None:
+@pytest.mark.parametrize("requirement", ["transformers", "transformers==5.15.0"])
+def test_bundled_matrix_resolves_supported_pure_python_package(requirement: str) -> None:
     profile = profile_from_target("cpu,python=3.12,linux")
-    outcome = resolve(("transformers",), profile, load_bundled())
+    matrix = load_bundled()
+    outcome = resolve((requirement,), profile, matrix)
 
     assert outcome.failure is None
     assert outcome.plan is not None
-    assert [(step.package, step.version) for step in outcome.plan.steps] == [
-        ("transformers", "5.15.0")
-    ]
-    step = outcome.plan.steps[0]
+    # The scheduled harvest validates a candidate containing newer releases.
+    # Equal-tier pure Python wheels should resolve in PEP 440 version order.
+    wheels = matrix.find_wheels("transformers", python="py3", abi="none", platform="any")
+    expected = max(wheels, key=lambda wheel: (wheel.tier, Version(wheel.version)))
+    (step,) = outcome.plan.steps
+    assert step.package == "transformers"
+    if requirement == "transformers":
+        assert step.version == expected.version
+        assert step.artifact_url == expected.url
+    else:
+        assert step.version == "5.15.0"
     assert step.artifact_url is not None
     assert step.artifact_url.startswith("https://files.pythonhosted.org/")
     assert step.python_tag == "py3"
@@ -327,13 +337,13 @@ def test_exact_pin_failure_sources_exclude_other_releases() -> None:
 
 def test_unmodeled_pin_is_reported_as_missing_coverage() -> None:
     profile = profile_from_target("RTX 4090,driver=580.65,python=3.12,linux")
-    outcome = resolve(("torch==2.10",), profile, load_bundled())
+    outcome = resolve(("torch==2.10",), profile, store())
 
     assert outcome.failure is not None
     text = explain_failure(outcome.failure, profile)
     assert "missing coverage" in text
     assert "modeled versions:" in text
-    assert "2.9.0" in text
+    assert "2.6.0" in text
     assert "source:" in text
 
 

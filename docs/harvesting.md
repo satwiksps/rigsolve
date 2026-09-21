@@ -2,9 +2,7 @@
 
 Harvesting converts upstream metadata into candidate tier-0 facts. It never promotes facts to install, import, or run evidence.
 
-The scheduled workflow is:
-
-The scheduled process is:
+The daily workflow follows these steps.
 
 1. cached harvesters read GitHub, PyPI, PyTorch, and NVIDIA sources;
 2. parsers normalize candidate facts and validate their fields;
@@ -39,6 +37,8 @@ GitHub and upstream HTTP responses are ETag/Last-Modified cached. A release whee
 `.github/workflows/harvest.yml` runs daily and on manual dispatch with `contents: read`. It validates the resulting matrix and runs matrix-focused tests. When the bundled file changes, the workflow uploads `matrix-candidate.toml` and `matrix-harvest.patch` as one artifact retained for 14 days. A no-op run records that result in the workflow summary and uploads nothing.
 
 The workflow cannot push a branch, open a pull request, create a commit, or merge a change. A maintainer downloads the artifact, reviews the deterministic diff, reproduces the validation locally, and applies an accepted matrix update through the same checked process as any other repository change.
+
+The resolver tests run against the candidate. A newer eligible wheel can change the result of an unpinned request. Check that the selected artifact matches the candidate and that an explicit pin still selects the older release. Use a fixed test matrix for assertions about versions that must be absent.
 
 ## Review checklist
 
