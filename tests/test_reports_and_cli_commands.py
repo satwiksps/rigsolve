@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import timedelta
 from pathlib import Path
+from unittest.mock import patch
 
+import pytest
 from tests.test_resolver import MATRIX
 
 from rigsolve.cli import main
@@ -18,7 +21,7 @@ from rigsolve.detect import (
     TorchBuild,
 )
 from rigsolve.diagnose import CheckReport, Violation
-from rigsolve.matrix import dump_matrix, load_bundled
+from rigsolve.matrix import MatrixStore, dump_matrix, load_bundled
 from rigsolve.report import format_profile, format_smoke_results
 from rigsolve.verify.smoke import SmokeResult
 from rigsolve.verify.tiers import VerificationTier
@@ -232,7 +235,7 @@ def test_verify_cli_does_not_write_a_contribution_without_results(
     assert "No supported installed packages" in capsys.readouterr().out
 
 
-def test_matrix_show_add_and_doctor_commands(monkeypatch, tmp_path, capsys) -> None:
+def test_matrix_show_and_add_commands(tmp_path, capsys) -> None:
     source = matrix_path(tmp_path)
     assert main(("--matrix", str(source), "matrix", "show", "--package", "torch", "--json")) == 0
     assert "TorchBuildFact" in capsys.readouterr().out
@@ -262,11 +265,20 @@ def test_matrix_show_add_and_doctor_commands(monkeypatch, tmp_path, capsys) -> N
     assert destination.exists()
     assert "Validated and wrote" in capsys.readouterr().out
 
+
+@pytest.mark.parametrize(("age", "status"), [(0, 0), (90, 0), (91, 4)])
+def test_doctor_matrix_age_boundary(age, status, monkeypatch, tmp_path, capsys) -> None:
+    source = matrix_path(tmp_path)
+    generated = MatrixStore.load(source).metadata.generated_date
     monkeypatch.setattr("rigsolve.cli.detect_machine_profile", rich_profile)
-    assert main(("--matrix", str(source), "doctor")) == 0
+    with patch("rigsolve.doctor.date") as clock:
+        clock.today.return_value = generated + timedelta(days=age)
+        assert main(("--matrix", str(source), "doctor")) == status
     doctor = capsys.readouterr().out
     assert "matrix:" in doctor
     assert "platform:" in doctor
+    assert f"{age} days ago" in doctor
+    assert ("rigsolve matrix update" in doctor) == (status == 4)
 
 
 def test_matrix_show_missing_package_fails_actionably(tmp_path, capsys) -> None:
