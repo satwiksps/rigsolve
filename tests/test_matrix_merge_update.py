@@ -84,3 +84,10 @@ def test_update_validates_caches_and_uses_etag(tmp_path, monkeypatch) -> None:
     assert unchanged.not_modified
     assert not unchanged.changed
     assert requests[-1].get_header("If-none-match") == '"matrix-etag"'
+
+    result.cache_path.unlink()
+    monkeypatch.setattr(update_module, "urlopen", first)
+    restored = fetch_update("https://example.test/matrix.toml", cache_dir=tmp_path, merge=False)
+    assert not requests[-1].has_header("If-none-match")
+    assert restored.changed
+    assert restored.store.digest == result.store.digest

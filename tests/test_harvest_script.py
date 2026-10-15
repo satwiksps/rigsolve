@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+
+from rigsolve.harvest import CachedHTTPClient
 from rigsolve.matrix import Source, VerificationTier, WheelFact
 
 
@@ -19,8 +23,19 @@ def _script_module() -> ModuleType:
     return module
 
 
-def test_offline_harvest_with_empty_cache_fails_cleanly(tmp_path: Path) -> None:
+@pytest.mark.parametrize("partial", [False, True])
+def test_offline_harvest_with_incomplete_cache_fails_cleanly(tmp_path: Path, partial: bool) -> None:
     root = Path(__file__).parents[1]
+    cache = tmp_path / "cache"
+    if partial:
+        # The first release is cached, but PyTorch discovery is missing.
+        client = CachedHTTPClient(cache / "github")
+        body, _ = client._paths(
+            "https://api.github.com/repos/Dao-AILab/flash-attention/releases/latest"
+        )
+        body.parent.mkdir(parents=True)
+        release = {"tag_name": "v2.8.3", "html_url": "https://example.test/release", "assets": []}
+        body.write_text(json.dumps(release), encoding="utf-8")
     environment = os.environ.copy()
     environment["PYTHONPATH"] = str(root / "src")
     result = subprocess.run(
@@ -30,7 +45,7 @@ def test_offline_harvest_with_empty_cache_fails_cleanly(tmp_path: Path) -> None:
             "--matrix",
             str(root / "src" / "rigsolve" / "data" / "matrix.toml"),
             "--cache",
-            str(tmp_path / "empty-cache"),
+            str(cache),
             "--offline",
         ],
         cwd=root,
@@ -43,6 +58,8 @@ def test_offline_harvest_with_empty_cache_fails_cleanly(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert "Traceback" not in result.stderr
     assert "rerun without --offline to populate --cache" in result.stderr
+    if partial:
+        assert "pytorch/pytorch/releases/latest" in result.stderr
 
 
 def test_harvester_never_downgrades_verified_evidence() -> None:
