@@ -230,6 +230,58 @@ def test_wheel_tag_matching_handles_abi3_and_platform_any() -> None:
     assert _platform_matches(("any",), profile)
 
 
+def test_compressed_wheel_tags_and_incompatible_python_major() -> None:
+    assert not _python_matches(("py2",), ("none",), "3.12")
+    assert _python_matches(("py2.py3",), ("none",), "3.12")
+    assert _python_matches(("cp38.cp39",), ("cp38.abi3",), "3.12", "cp312")
+    profile = profile_from_target("python=3.12,linux,arch=x86_64,glibc=2.28")
+    assert _platform_matches(("manylinux_2_34_x86_64.manylinux_2_28_x86_64",), profile)
+    assert not _platform_matches(("manylinux_2_28_aarch64.manylinux_2_34_x86_64",), profile)
+
+
+def test_cpython_wheel_must_match_the_target_abi() -> None:
+    assert not _python_matches(("cp313",), ("cp313t",), "3.13", "cp313")
+    assert _python_matches(("cp313",), ("cp313t",), "3.13", "cp313t")
+    assert not _python_matches(("cp313",), ("cp313",), "3.13", "cp313t")
+    assert not _python_matches(("cp313",), ("cp312",), "3.13", "cp313")
+    assert not _python_matches(("cp38",), ("abi3",), "3.13", "cp313t")
+
+
+def test_platform_tags_distinguish_32_and_64_bit_x86() -> None:
+    linux = profile_from_target("python=3.12,linux,arch=x86")
+    assert not _platform_matches(("linux_x86_64",), linux)
+    assert _platform_matches(("manylinux_2_17_i686",), linux)
+    windows = profile_from_target("python=3.12,windows,arch=x86")
+    assert _platform_matches(("win32",), windows)
+    assert not _platform_matches(("win_amd64",), windows)
+
+
+@pytest.mark.parametrize("system", ["darwin", "macos", "windows", "linux"])
+def test_source_build_os_requirements_are_not_pip_dependencies(system: str) -> None:
+    matrix = MatrixStore.from_toml(
+        f"""
+[meta]
+schema_version = 1
+matrix_version = "source-os"
+generated = "2026-08-15"
+
+[[source_build]]
+package = "demo"
+requirements = ["{system}", "ninja"]
+[source_build.source]
+kind = "build-docs"
+url = "https://example.test/build"
+harvested = "2026-08-15"
+"""
+    )
+    profile = profile_from_target(f"python=3.12,{system}")
+    outcome = resolve(("demo==1.0",), profile, matrix, allow_source_build=True)
+    assert outcome.plan is not None
+    assert outcome.plan.steps[0].build_requirements == ("ninja",)
+    other = profile_from_target("windows" if system == "linux" else "linux")
+    assert not resolve(("demo==1.0",), other, matrix, allow_source_build=True).satisfiable
+
+
 def test_official_torch_abi_selects_matching_flash_asset() -> None:
     profile = profile_from_target("RTX 4090,driver=580.65,python=3.12,linux")
     outcome = resolve(
