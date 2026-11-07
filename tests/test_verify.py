@@ -51,6 +51,44 @@ def test_native_crash_is_reported_without_raising() -> None:
     assert result.error == "native crash"
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "{}",
+        '{"version":"1.2.3","details":"invalid"}',
+        '{"version":null,"details":{"gpu":null}}',
+        '{"version":"1.2.3","details":{"gpu":"invalid"}}',
+        '{"version":"1.2.3","details":{"gpu":{"value":6}}}',
+    ],
+)
+def test_import_only_probe_rejects_invalid_or_unexpected_results(payload: str) -> None:
+    def runner(*args, **kwargs):
+        return subprocess.CompletedProcess(
+            args[0], 0, stdout=f"RIGSOLVE_RESULT={payload}\n", stderr=""
+        )
+
+    result = run_probe(PROBES["torch"], run_gpu=False, runner=runner)
+    assert not result.ok
+    assert result.tier is None
+
+
+def test_gpu_probe_requires_a_kernel_result() -> None:
+    def runner(*args, **kwargs):
+        return subprocess.CompletedProcess(
+            args[0],
+            0,
+            stdout='RIGSOLVE_RESULT={"version":"1.2.3","details":{"gpu":' + gpu + "}}\n",
+            stderr="",
+        )
+
+    gpu = "null"
+    assert not run_probe(PROBES["torch"], runner=runner).ok
+    gpu = '{"device":"GPU","value":6}'
+    result = run_probe(PROBES["torch"], runner=runner)
+    assert result.ok
+    assert result.tier is VerificationTier.RUNS
+
+
 def test_python_traceback_is_reduced_to_its_final_exception() -> None:
     def runner(*args, **kwargs):
         stderr = (

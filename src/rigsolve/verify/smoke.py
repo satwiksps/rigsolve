@@ -124,7 +124,11 @@ def _parse_result(stdout: str) -> dict[str, Any] | None:
                 parsed = json.loads(line[len(_SENTINEL) :])
             except json.JSONDecodeError:
                 return None
-            return parsed if isinstance(parsed, dict) else None
+            if not isinstance(parsed, dict) or not isinstance(parsed.get("details"), dict):
+                return None
+            if not isinstance(parsed.get("version"), str) or not parsed["version"].strip():
+                return None
+            return parsed
     return None
 
 
@@ -163,6 +167,13 @@ def run_probe(
             returncode=126,
         )
     payload = _parse_result(process.stdout)
+    if payload is not None:
+        gpu = payload["details"].get("gpu")
+        expects_gpu = run_gpu and probe.gpu_code is not None
+        if (expects_gpu and (not isinstance(gpu, dict) or not gpu)) or (
+            not expects_gpu and gpu is not None
+        ):
+            payload = None
     if process.returncode != 0 or payload is None:
         error = process.stderr.strip()
         if error.startswith("Traceback (most recent call last):"):
@@ -175,14 +186,14 @@ def run_probe(
             error=error[-4000:],
             returncode=process.returncode,
         )
-    gpu_ran = bool((payload.get("details") or {}).get("gpu"))
+    gpu_ran = bool(payload["details"].get("gpu"))
     tier = VerificationTier.RUNS if gpu_ran else VerificationTier.IMPORTS
     return SmokeResult(
         package=probe.distribution,
         ok=True,
         tier=tier,
-        version=str(payload.get("version")),
-        details=payload.get("details"),
+        version=payload["version"],
+        details=payload["details"],
         returncode=process.returncode,
     )
 
