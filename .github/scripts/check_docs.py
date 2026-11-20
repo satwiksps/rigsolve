@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -12,7 +13,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 LINK = re.compile(r"!?\[[^\]]*\]\((?P<target>[^)]+)\)")
 IGNORED_SCHEMES = {"http", "https", "mailto"}
-IGNORED_PARTS = {"node_modules", ".next", ".vercel"}
+IGNORED_PARTS = {"node_modules", "venv", "_build"}
 
 
 def _target_path(document: Path, raw_target: str) -> Path | None:
@@ -31,13 +32,21 @@ def _target_path(document: Path, raw_target: str) -> Path | None:
 def main() -> int:
     argparse.ArgumentParser(description=__doc__).parse_args()
     failures: list[str] = []
-    documents = sorted(
-        path
-        for path in ROOT.rglob("*.md")
-        if not any(part.startswith(".") and part != ".github" for part in path.parts)
-        and not any(part in IGNORED_PARTS for part in path.parts)
-    )
-    for document in documents:
+    documents = []
+    for directory, children, files in os.walk(ROOT):
+        # Prune generated trees before walking them. A checkout may itself
+        # be inside a hidden directory, so only inspect paths below ROOT.
+        children[:] = [
+            name
+            for name in children
+            if name not in IGNORED_PARTS and (not name.startswith(".") or name == ".github")
+        ]
+        documents.extend(
+            Path(directory) / name
+            for name in files
+            if name.endswith(".md") and not name.startswith(".")
+        )
+    for document in sorted(documents):
         text = document.read_text(encoding="utf-8")
         for match in LINK.finditer(text):
             target = _target_path(document, match.group("target"))

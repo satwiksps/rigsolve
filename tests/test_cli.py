@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -57,6 +58,23 @@ def test_check_docs_rejects_unsupported_arguments() -> None:
     assert result.returncode == 2
     assert "unrecognized arguments: --definitely-unsupported" in result.stderr
     assert "Checked relative links" not in result.stdout
+
+
+def test_check_docs_checks_hidden_checkout_but_skips_generated_files(tmp_path: Path) -> None:
+    root = tmp_path / ".checkout"
+    script = root / ".github" / "scripts" / "check_docs.py"
+    script.parent.mkdir(parents=True)
+    shutil.copyfile(Path(__file__).parents[1] / ".github" / "scripts" / script.name, script)
+    for directory in (".github", ".venv", "site/node_modules", "docs/_build"):
+        document = root / directory / "test.md"
+        document.parent.mkdir(parents=True, exist_ok=True)
+        document.write_text("[missing](absent.md)", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(script)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 1
+    assert result.stderr.strip() == ".github/test.md: missing link target 'absent.md'"
 
 
 def test_solve_cli_emits_plan_without_executing(tmp_path, capsys) -> None:
