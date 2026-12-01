@@ -14,7 +14,7 @@
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
     "test:unit": "node --test app/components/*.test.mjs",
-    "test": "npm run test:unit && npm run format:check && npm run lint && npm run typecheck && npm run build"
+    "test": "npm run test:unit && npm run format:check && npm run lint && npm run typecheck && npm run build && node --test tests/release.test.mjs"
   },
   "dependencies": {
     "next": "16.3.1",
