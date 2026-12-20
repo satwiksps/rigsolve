@@ -18,8 +18,12 @@ from rigsolve.harvest import (
     CachedHTTPClient,
     GitHubHarvestError,
     GitHubReleaseHarvester,
+    HarvestHTTPError,
+    NvidiaHarvestError,
     NvidiaTableHarvester,
     PyPIHarvester,
+    PyPIHarvestError,
+    PyTorchHarvestError,
     PyTorchMatrixHarvester,
 )
 from rigsolve.matrix.provenance import VerificationTier
@@ -94,10 +98,12 @@ def _latest_pytorch_tag(cache: Path, *, offline: bool) -> str:
     try:
         payload = json.loads(response.text())
     except json.JSONDecodeError as error:
-        raise RuntimeError("GitHub returned invalid JSON for the latest PyTorch release") from error
+        raise GitHubHarvestError(
+            "GitHub returned invalid JSON for the latest PyTorch release"
+        ) from error
     tag = payload.get("tag_name") if isinstance(payload, dict) else None
     if not isinstance(tag, str) or not tag:
-        raise RuntimeError("latest PyTorch release has no tag_name")
+        raise GitHubHarvestError("latest PyTorch release has no tag_name")
     return tag
 
 
@@ -239,11 +245,17 @@ def main() -> int:
     base = MatrixStore.load(args.matrix)
     try:
         harvested = _harvest(args)
-    except GitHubHarvestError as error:
+    except (
+        GitHubHarvestError,
+        HarvestHTTPError,
+        NvidiaHarvestError,
+        PyPIHarvestError,
+        PyTorchHarvestError,
+    ) as error:
         if not args.offline:
             raise
         print(
-            f"error: offline harvest cache is incomplete ({error}); "
+            f"error: offline harvest cache is incomplete or invalid ({error}); "
             "rerun without --offline to populate --cache",
             file=sys.stderr,
         )

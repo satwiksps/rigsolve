@@ -63,3 +63,20 @@ def test_cache_has_explicit_offline_mode(tmp_path, monkeypatch) -> None:
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("network used")),
     )
     assert client.get("https://example.test/data", offline=True).body == b"cached"
+
+
+def test_missing_body_forces_an_unconditional_refresh(tmp_path, monkeypatch) -> None:
+    import rigsolve.harvest.cache as cache_module
+
+    def fetch(request, timeout):
+        assert not request.has_header("If-none-match")
+        assert not request.has_header("If-modified-since")
+        return _Response(b"fresh")
+
+    monkeypatch.setattr(cache_module, "urlopen", fetch)
+    client = CachedHTTPClient(tmp_path)
+    url = "https://example.test/data"
+    client.get(url)
+    next(tmp_path.glob("*.body")).unlink()
+    assert client.get(url).body == b"fresh"
+    assert client.get(url, offline=True).body == b"fresh"

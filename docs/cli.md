@@ -119,7 +119,7 @@ rigsolve matrix add FILE --destination PATH
 rigsolve doctor
 ```
 
-Reports the health of rigsolve's own probes, matrix, platform detection, and available NVIDIA tooling. It does not repair the machine. Missing optional NVIDIA commands are reported without making the command fail; a matrix older than the safety window exits with status 4 and recommends `rigsolve matrix update`.
+Reports the health of rigsolve's probes, matrix, platform detection, and available NVIDIA tooling. Missing optional NVIDIA commands do not cause a failure. If the selected matrix is more than 90 days old, `doctor` exits with status 4 and recommends `rigsolve matrix update`.
 
 ## Exit codes
 
@@ -129,7 +129,7 @@ Reports the health of rigsolve's own probes, matrix, platform detection, and ava
 | 1 | Unsatisfiable request or matrix-domain failure |
 | 2 | Installed environment or smoke probe is broken |
 | 3 | Detection failure |
-| 4 | Matrix-staleness condition (reserved by the current error model) |
+| 4 | `doctor` found a matrix older than 90 days |
 | 64 | Invalid user input or command usage |
 | 70 | Unexpected internal error |
 | 130 | Interrupted by the user |

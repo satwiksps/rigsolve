@@ -86,7 +86,7 @@ def fetch_update(
         "Accept": "application/toml, text/plain;q=0.9",
         "User-Agent": "rigsolve-matrix-updater/0.1",
     }
-    if metadata.get("url") == url:
+    if metadata.get("url") == url and matrix_path.is_file():
         if metadata.get("etag"):
             request_headers["If-None-Match"] = metadata["etag"]
         if metadata.get("last_modified"):

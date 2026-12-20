@@ -35,51 +35,7 @@ jobs:
       - name: Verify tag matches package version
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          python - <<'PY'
-          import json
-          import os
-          import pathlib
-          import re
-          import tomllib
-
-          root = pathlib.Path(".")
-          version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-          tag = os.environ["RELEASE_TAG"]
-          if tag != f"v{version}":
-              raise SystemExit(f"tag {tag!r} does not match pyproject version {version!r}")
-
-          def matched_version(path, pattern):
-              text = (root / path).read_text(encoding="utf-8")
-              match = re.search(pattern, text, flags=re.MULTILINE)
-              if match is None:
-                  raise SystemExit(f"could not find the current version in {path}")
-              return match.group(1)
-
-          package = json.loads((root / "site/package.json").read_text(encoding="utf-8"))
-          package_lock = json.loads((root / "site/package-lock.json").read_text(encoding="utf-8"))
-          versions = {
-              "src/rigsolve/__init__.py": matched_version(
-                  "src/rigsolve/__init__.py", r'^\s*__version__\s*=\s*["\']([^"\']+)["\']'
-              ),
-              "CITATION.cff": matched_version(
-                  "CITATION.cff", r'^version:\s*["\']?([^\s"\']+)'
-              ),
-              "site/package.json": package["version"],
-              "site/package-lock.json": package_lock["version"],
-              "site/package-lock.json packages root": package_lock["packages"][""]["version"],
-              "site/app/page.tsx softwareVersion": matched_version(
-                  "site/app/page.tsx", r'softwareVersion:\s*["\']([^"\']+)["\']'
-              ),
-              "site/app/page.tsx release label": matched_version(
-                  "site/app/page.tsx", r'\bv(\d+\.\d+\.\d+)\s+/'
-              ),
-          }
-          mismatches = {path: found for path, found in versions.items() if found != version}
-          if mismatches:
-              details = ", ".join(f"{path}={found!r}" for path, found in mismatches.items())
-              raise SystemExit(f"version metadata does not match pyproject version {version!r}: {details}")
-          PY
+        run: python .github/scripts/check_versions.py --tag "$RELEASE_TAG"
 
   python-tests:
     name: Python ${{ matrix.python-version }}

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -15,6 +15,7 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from rigsolve.detect import MachineProfile, profile_from_target
+from rigsolve.detect.platform import normalize_os
 from rigsolve.errors import UserInputError
 from rigsolve.matrix import MatrixStore, SourceBuildFact, cuda_lines_compatible
 from rigsolve.plan.install import InstallPlan, InstallStep
@@ -33,6 +34,7 @@ _NATIVE_GPU_PACKAGES = frozenset(
     }
 )
 _TORCH_NATIVE_EXTENSIONS = frozenset({"flash-attn", "flashinfer-python", "vllm", "xformers"})
+_SOURCE_OPERATING_SYSTEMS = frozenset({"linux", "windows", "darwin", "macos"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,6 +335,15 @@ def _public_version(value: str) -> Version:
     return Version(Version(value).public)
 
 
+def _expanded_tags(tags: tuple[str, ...]) -> Iterator[str]:
+    """Expand compressed wheel tags while preserving literal build versions like 3.13t."""
+    for tag in tags:
+        if re.fullmatch(r"\d+\.\d+t?", tag):
+            yield tag
+        else:
+            yield from tag.split(".")
+
+
 def _python_matches(
     tags: tuple[str, ...],
     abi_tags: tuple[str, ...],
@@ -345,7 +356,8 @@ def _python_matches(
     if len(release) < 2:
         return True
     free_threaded = bool(python_abi_tag and re.fullmatch(r"(?:cp|pp)\d+t", python_abi_tag))
-    for tag in tags:
+    abis = set(_expanded_tags(abi_tags))
+    for tag in _expanded_tags(tags):
         literal = re.fullmatch(r"(\d+)\.(\d+)(t?)", tag)
         if literal:
             tagged = (int(literal.group(1)), int(literal.group(2)))
@@ -357,21 +369,29 @@ def _python_matches(
                 if python_abi_tag and not python_abi_tag.startswith(digits.group(1)):
                     continue
                 tagged = (int(digits.group(2)), int(digits.group(3)))
-                if bool(digits.group(4)) is not free_threaded:
+                if digits.group(4) and not free_threaded:
                     continue
-                if tagged == release:
-                    return True
-                if (
-                    not free_threaded
-                    and "abi3" in abi_tags
-                    and tagged[0] == release[0]
-                    and tagged <= release
-                ):
+                # A free-threaded CPython wheel still uses the interpreter tag
+                # cp313. The t belongs to its ABI tag, e.g. cp313-cp313t.
+                if digits.group(1) == "cp" and abis:
+                    target_abi = python_abi_tag or f"cp{release[0]}{release[1]}"
+                    if tagged == release and (target_abi in abis or "none" in abis):
+                        return True
+                    if (
+                        not free_threaded
+                        and "abi3" in abis
+                        and tagged[0] == release[0]
+                        and tagged <= release
+                    ):
+                        return True
+                elif tagged == release and bool(digits.group(4)) is free_threaded:
                     return True
         elif tag.startswith("py") and tag[2:].isdigit():
             py_digits = tag[2:]
-            if len(py_digits) == 1 and int(py_digits) == release[0]:
-                return True
+            if len(py_digits) == 1:
+                if int(py_digits) == release[0]:
+                    return True
+                continue
             tagged = (int(py_digits[0]), int(py_digits[1:]))
             if tagged[0] == release[0] and tagged <= release:
                 return True
@@ -394,7 +414,7 @@ def _platform_matches(tags: tuple[str, ...], profile: MachineProfile) -> bool:
         return True
     system = profile.os.lower()
     architecture = _normal_arch(profile.architecture)
-    for tag in tags:
+    for tag in _expanded_tags(tags):
         lowered = tag.lower()
         if lowered == "any":
             return True
@@ -402,16 +422,21 @@ def _platform_matches(tags: tuple[str, ...], profile: MachineProfile) -> bool:
             lowered.startswith("linux_") or lowered.startswith("manylinux")
         ):
             continue
+        if system.startswith("win") and lowered == "win32":
+            if not architecture or architecture == "x86":
+                return True
+            continue
         if system.startswith("win") and not lowered.startswith("win_"):
             continue
         if system.startswith(("darwin", "mac")) and not lowered.startswith("macosx_"):
             continue
         if architecture:
             architecture_tokens = {
+                "x86": ("x86", "i386", "i686"),
                 "x86_64": ("x86_64", "amd64", "universal2"),
                 "aarch64": ("aarch64", "arm64", "universal2"),
             }.get(architecture, (architecture,))
-            if not any(token in lowered for token in architecture_tokens):
+            if not any(lowered.endswith(f"_{token}") for token in architecture_tokens):
                 continue
         manylinux = re.match(r"manylinux_(\d+)_(\d+)_", lowered)
         if manylinux and profile.platform.glibc_version:
@@ -583,9 +608,8 @@ def _source_environment_accepts(
     for raw in candidate.source_requirements:
         requirement = raw.strip()
         lowered = requirement.lower()
-        if lowered in {"linux", "windows", "darwin", "macos"}:
-            expected = "darwin" if lowered == "macos" else lowered
-            if profile.os != expected:
+        if lowered in _SOURCE_OPERATING_SYSTEMS:
+            if profile.os != normalize_os(lowered):
                 return False
             continue
         toolkit = re.fullmatch(r"(?:cuda\s+toolkit|nvcc)\s*(.*)", lowered)
@@ -1121,7 +1145,7 @@ def _cuda_home_from_toolkit_path(value: str) -> str | None:
 
 def _python_build_requirements(candidate: PackageCandidate) -> tuple[str, ...]:
     result: list[str] = []
-    excluded = {"cuda", "cuda-toolkit", "linux", "nvcc", "torch"}
+    excluded = {"cuda", "cuda-toolkit", "nvcc", "torch", *_SOURCE_OPERATING_SYSTEMS}
     for raw in candidate.source_requirements:
         try:
             requirement = Requirement(raw)

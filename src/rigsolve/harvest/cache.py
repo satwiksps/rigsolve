@@ -73,7 +73,9 @@ class CachedHTTPClient:
         offline: bool = False,
     ) -> FetchResult:
         body_path, metadata_path = self._paths(url)
-        metadata = self._metadata(metadata_path)
+        # A partial cache restore may retain validators without their body.
+        # In that case we need a full response, not an unusable HTTP 304.
+        metadata = self._metadata(metadata_path) if body_path.is_file() else {}
         if offline:
             try:
                 body = body_path.read_bytes()
